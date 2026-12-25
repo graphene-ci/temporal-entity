@@ -96,6 +96,7 @@ type Definition[Spec, State any] struct {
 	finalize       func(ctx workflow.Context, state *State) error
 	reconcile      func(ctx workflow.Context, ec *Ctx[Spec, State]) error
 	reconcileEvery time.Duration
+	reconcileIn    func(ctx workflow.Context, ec *Ctx[Spec, State]) time.Duration
 	commands       map[entity.CommandName]*commandImpl[Spec, State]
 	queries        map[entity.QueryName]*queryImpl[Spec, State]
 	useSearchAttrs bool
@@ -129,6 +130,17 @@ func WithFinalize[Spec, State any](fn func(ctx workflow.Context, state *State) e
 // runs — serialized with commands like everything else.
 func WithReconcileEvery[Spec, State any](every time.Duration, fn func(ctx workflow.Context, ec *Ctx[Spec, State]) error) Option[Spec, State] {
 	return func(d *Definition[Spec, State]) { d.reconcileEvery = every; d.reconcile = fn }
+}
+
+// WithReconcileIn lets the entity say how long its next tick can wait, for
+// a kind whose state tells when something will be due: an entity that
+// sleeps until then writes no history meanwhile. It is asked before every
+// wait, so a command that changes the answer is taken into account; less
+// than the reconcile interval means the interval. Installing or changing
+// it does not break running entities: the wait stays one timer, and a
+// replay does not compare its length.
+func WithReconcileIn[Spec, State any](next func(ctx workflow.Context, ec *Ctx[Spec, State]) time.Duration) Option[Spec, State] {
+	return func(d *Definition[Spec, State]) { d.reconcileIn = next }
 }
 
 // WithSearchAttributes toggles upserting EntityKind/EntityPhase typed

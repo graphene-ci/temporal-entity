@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -42,7 +44,7 @@ func (d *Definition[Spec, State]) workflowFn(ctx workflow.Context, env *wire.Env
 
 	// --- user-declared queries: pure read-only projections over a
 	// by-value Snapshot, callable anytime (even after completion). ---
-	for qname := range d.queries {
+	for _, qname := range slices.Sorted(maps.Keys(d.queries)) {
 		q := d.queries[qname]
 		err := workflow.SetQueryHandler(ctx, string(qname), func(payload json.RawMessage) (json.RawMessage, error) {
 			return q.exec(env.Snapshot(), payload)
@@ -111,7 +113,11 @@ func (d *Definition[Spec, State]) workflowFn(ctx workflow.Context, env *wire.Env
 	// --- updates: tracked mutations. The handler validates, enqueues, then
 	// waits for the main loop to execute its command and returns the result
 	// (or error) to the caller. Dedup by request id happens first.
-	for name := range d.commands {
+	// In a fixed order: updates that came before their handler are handed to
+	// it as it registers, and two of them in one task would otherwise queue
+	// in the random order of the map — another one on every replay, each
+	// taking the results of the other's activities.
+	for _, name := range slices.Sorted(maps.Keys(d.commands)) {
 		cmdName := name
 		cmd := d.commands[name]
 		err := workflow.SetUpdateHandlerWithOptions(ctx, string(cmdName),
@@ -293,7 +299,11 @@ func (d *Definition[Spec, State]) workflowFn(ctx workflow.Context, env *wire.Env
 			return len(env.Pending) > 0 || env.MarkedForDeletion || d.canWanted(info, processedThisRun)
 		}
 		if d.reconcile != nil && d.reconcileEvery > 0 {
-			fired, err := workflow.AwaitWithTimeout(ctx, d.reconcileEvery, cond)
+			wait := d.reconcileEvery
+			if d.reconcileIn != nil {
+				wait = max(wait, d.reconcileIn(ctx, ec))
+			}
+			fired, err := workflow.AwaitWithTimeout(ctx, wait, cond)
 			if err != nil {
 				return err
 			}
