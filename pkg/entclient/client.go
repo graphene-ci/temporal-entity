@@ -95,6 +95,9 @@ func (cl *Client[Spec, State]) CreateOrAttach(ctx context.Context, id entity.Res
 		return nil, err
 	}
 	c := applyStartOptions(opts)
+	if err := wire.CheckLabels(c.labels); err != nil {
+		return nil, err
+	}
 	env := &wire.Envelope[Spec, State]{Spec: spec, Labels: c.labels}
 	return cl.c.ExecuteWorkflow(ctx, cl.startOptions(id), string(cl.d.Kind()), env)
 }
@@ -108,7 +111,7 @@ func (cl *Client[Spec, State]) Describe(ctx context.Context, id entity.ResourceI
 	}
 	val, err := cl.c.QueryWorkflow(ctx, cl.WorkflowID(id), "", wire.DescribeQueryName)
 	if err != nil {
-		return out, err
+		return out, endedUnread(ctx, cl.c, cl.WorkflowID(id), err)
 	}
 	if err := val.Get(&out); err != nil {
 		return out, err
@@ -205,6 +208,9 @@ func ExecWithStart[Spec, State, Res any, Req entity.Command[Res]](ctx context.Co
 		return res, fmt.Errorf("encode %s request: %w", req.Name(), err)
 	}
 	c := applyStartOptions(opts)
+	if err := wire.CheckLabels(c.labels); err != nil {
+		return res, err
+	}
 	requestID := entity.RequestID(uuid.NewString())
 	return decodeRaw[Res](func(out *json.RawMessage) error {
 		return withCANRetry(ctx, func() error {

@@ -67,7 +67,7 @@ func ReadRaw(ctx context.Context, c client.Client, workflowID, query string, pay
 func DescribeRaw(ctx context.Context, c client.Client, workflowID string) (json.RawMessage, error) {
 	val, err := c.QueryWorkflow(ctx, workflowID, "", entity.DescribeQueryName)
 	if err != nil {
-		return nil, err
+		return nil, endedUnread(ctx, c, workflowID, err)
 	}
 	var out json.RawMessage
 	if err := val.Get(&out); err != nil {
@@ -100,6 +100,9 @@ func ApplyRaw(ctx context.Context, c client.Client, kind entity.KindName, id ent
 		return "", fmt.Errorf("kind and id are required")
 	}
 	if err := id.Validate(); err != nil {
+		return "", err
+	}
+	if err := wire.CheckLabels(labels); err != nil {
 		return "", err
 	}
 	workflowID := string(kind) + "/" + string(id)

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -248,6 +247,9 @@ func (d *Definition[Spec, State]) workflowFn(ctx workflow.Context, env *wire.Env
 			if string(c.Name) == wire.SetLabelsCommandName {
 				var patch map[string]string
 				err := json.Unmarshal(c.Payload, &patch)
+				if err == nil {
+					err = wire.CheckLabels(wire.PatchedLabels(env.Labels, patch))
+				}
 				if err == nil && env.MergeLabels(patch) {
 					ec.labelsDirty = true
 				}
@@ -320,11 +322,19 @@ func (d *Definition[Spec, State]) upsertSearchAttrs(ctx workflow.Context, env *w
 	if !d.useSearchAttrs {
 		return
 	}
-	if err := workflow.UpsertTypedSearchAttributes(ctx,
+	attrs := []temporal.SearchAttributeUpdate{
 		SearchAttrKind.ValueSet(string(d.kind)),
 		SearchAttrPhase.ValueSet(string(env.Phase)),
-		SearchAttrLabels.ValueSet(labelValues(env.Labels)),
-	); err != nil {
+	}
+	// Labels are checked where they come from outside; ones the kind's own
+	// code grew too large keep their last mirrored form. The mirror
+	// degrades — the server would have terminated the entity over it.
+	if err := wire.CheckLabels(env.Labels); err != nil {
+		workflow.GetLogger(ctx).Error("labels not mirrored", "error", err)
+	} else {
+		attrs = append(attrs, SearchAttrLabels.ValueSet(wire.LabelValues(env.Labels)))
+	}
+	if err := workflow.UpsertTypedSearchAttributes(ctx, attrs...); err != nil {
 		workflow.GetLogger(ctx).Error("upsert search attributes failed", "error", err)
 	}
 }
@@ -337,17 +347,6 @@ func (d *Definition[Spec, State]) mirrorLabels(ctx workflow.Context, ec *Ctx[Spe
 	}
 	ec.labelsDirty = false
 	d.upsertSearchAttrs(ctx, env)
-}
-
-// labelValues renders labels as sorted "k=v" keywords — the visibility
-// form: EntityLabels IN ("env=prod").
-func labelValues(labels map[string]string) []string {
-	out := make([]string, 0, len(labels))
-	for k, v := range labels {
-		out = append(out, k+"="+v)
-	}
-	sort.Strings(out)
-	return out
 }
 
 func updateResult(r wire.OpResult) (json.RawMessage, error) {

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -217,6 +218,7 @@ func TestEntityLifecycle(t *testing.T) {
 		t.Fatalf("register kind: %v", err)
 	}
 	w.RegisterWorkflow(WarmupWorkflow)
+	w.RegisterWorkflow(stillbornWorkflow)
 	k8slib.RegisterActivities(w, cluster)
 	if err := w.Start(); err != nil {
 		t.Fatalf("worker: %v", err)
@@ -397,4 +399,51 @@ func TestEntityLifecycle(t *testing.T) {
 	}) {
 		t.Fatal("phase is not delete_failed")
 	}
+
+	// 13. Labels that Temporal would terminate the entity over are refused
+	// where they come from, for good, and the entity lives on.
+	tooMany := map[string]string{}
+	for i := range 100 {
+		tooMany[fmt.Sprintf("a-rather-long-label-key-%03d", i)] = "value"
+	}
+	labelled := func(what string, err error) {
+		t.Helper()
+		var app *temporal.ApplicationError
+		if !errors.As(err, &app) || app.Type() != entclient.CodeLabelsTooLarge || !app.NonRetryable() {
+			t.Fatalf("%s: %v, want a final labels_too_large", what, err)
+		}
+	}
+	_, err = web.CreateOrAttach(ctx, "prod/labelled", Deployment{Image: "nginx:1", Replicas: 1}, entclient.WithLabels(tooMany))
+	labelled("create", err)
+	if _, err := web.CreateOrAttach(ctx, "prod/labelled", Deployment{Image: "nginx:1", Replicas: 1}, entclient.WithLabels(map[string]string{"env": "prod"})); err != nil {
+		t.Fatal(err)
+	}
+	if err := entclient.SetLabelsRaw(ctx, c, web.WorkflowID("prod/labelled"), tooMany); err == nil {
+		t.Fatal("a patch past the limit was accepted")
+	}
+	if d, err := web.Describe(ctx, "prod/labelled"); err != nil || len(d.Labels) != 1 || d.Labels["env"] != "prod" {
+		t.Fatalf("the entity after a refused patch: %+v, %v", d.Labels, err)
+	}
+
+	// 14. An entity Temporal ended before its first task completed says
+	// why, and says it finally: a retry would start the same one again.
+	if _, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: "born/dead", TaskQueue: "k8s"}, stillbornWorkflow); err != nil {
+		t.Fatal(err)
+	}
+	var ended *temporal.ApplicationError
+	if !waitFor(func() bool {
+		_, err = entclient.DescribeRaw(ctx, c, "born/dead")
+		return errors.As(err, &ended)
+	}) {
+		t.Fatalf("describe of an entity that never began: %v", err)
+	}
+	if !ended.NonRetryable() || ended.Type() != entclient.CodeEndedUnread || !strings.Contains(err.Error(), "BadSearchAttributes") {
+		t.Fatalf("got %v, want the server's own reason, finally", err)
+	}
+}
+
+// stillbornWorkflow upserts what Temporal terminates a workflow over, in
+// its first task.
+func stillbornWorkflow(ctx workflow.Context) error {
+	return workflow.UpsertTypedSearchAttributes(ctx, entdefine.SearchAttrLabels.ValueSet([]string{strings.Repeat("x", 3000)}))
 }
