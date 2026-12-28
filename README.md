@@ -280,7 +280,9 @@ creating ──> ready ──(Delete signal)──> deleting ──> deleted
     └─> create_failed                       └─> delete_failed
 ```
 
-- **creating**: `WithInit` runs. Commands sent this early queue up.
+- **creating**: `WithInit` runs. Commands sent this early queue up. What the
+  handler passes to `entdefine.Say` is the `note` of the describe meanwhile, and
+  `DescribeOut.Progress` renders both in one line for whoever waits.
 - **ready**: the main loop serves commands and reconcile ticks.
 - **deleting**: pending commands are failed with an explicit error, new
   commands are rejected by the validator layer, in-flight handlers drain,

@@ -25,6 +25,8 @@ func (d *Definition[Spec, State]) workflowFn(ctx workflow.Context, env *wire.Env
 	ec := &Ctx[Spec, State]{env: env}
 	info := workflow.GetInfo(ctx)
 	logger := workflow.GetLogger(ctx)
+	var note string
+	ctx = workflow.WithValue(ctx, noteKey{}, &note)
 
 	// --- queries: non-blocking read of current status, callable anytime ---
 	err := workflow.SetQueryHandler(ctx, wire.DescribeQueryName, func() (entity.DescribeOut[Spec, State], error) {
@@ -36,6 +38,7 @@ func (d *Definition[Spec, State]) workflowFn(ctx workflow.Context, env *wire.Env
 			PendingCommands:   len(env.Pending),
 			MarkedForDeletion: env.MarkedForDeletion,
 			RunID:             info.WorkflowExecution.RunID,
+			Note:              note,
 		}, nil
 	})
 	if err != nil {
@@ -198,10 +201,12 @@ func (d *Definition[Spec, State]) workflowFn(ctx workflow.Context, env *wire.Env
 			case initErr == nil:
 				env.Initialized = true
 				env.Phase = entity.PhaseReady
+				note = ""
 				d.upsertSearchAttrs(ctx, env)
 			case env.MarkedForDeletion:
 				// Aborted by deletion: fall through — the main loop
 				// enters the deletion path and runs the finalizer.
+				note = ""
 			default:
 				env.Phase = entity.PhaseCreateFailed
 				d.upsertSearchAttrs(ctx, env)

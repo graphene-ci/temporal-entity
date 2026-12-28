@@ -37,6 +37,26 @@ type DescribeOut[Spec, State any] struct {
 	PendingCommands   int               `json:"pendingCommands"`
 	MarkedForDeletion bool              `json:"markedForDeletion"`
 	RunID             string            `json:"runId"`
+	// Note is what the kind last said about a creation under way
+	// (entdefine.Say): what it waits for. Empty once the entity is ready.
+	Note string `json:"note,omitempty"`
+}
+
+// maxProgress bounds a progress line: a cloud's refusal may run to pages,
+// and its beginning tells what it is.
+const maxProgress = 1000
+
+// Progress is one line for whoever waits for the entity: which one, its
+// phase, and what it said last.
+func (d DescribeOut[Spec, State]) Progress(ref string) string {
+	line := ref + ": " + string(d.Phase)
+	if d.Note != "" {
+		line += ", " + d.Note
+	}
+	if runes := []rune(line); len(runes) > maxProgress {
+		line = string(runes[:maxProgress]) + "…"
+	}
+	return line
 }
 
 // Wire names of the entity protocol: the lifecycle signal and the

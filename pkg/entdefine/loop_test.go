@@ -98,3 +98,37 @@ func TestCommandsBeforeTheHandlersKeepTheirOrder(t *testing.T) {
 		}
 	}
 }
+
+// What the creation says is in the describe while it goes on, and gone
+// once the entity is ready.
+func TestSayIsHeardWhileCreating(t *testing.T) {
+	t.Parallel()
+	def := New[tSpec, tState]("talker", WithInit[tSpec, tState](func(ctx workflow.Context, _ tSpec) (tState, error) {
+		Say(ctx, "waiting for the cloud")
+		if err := workflow.Sleep(ctx, time.Hour); err != nil {
+			return tState{}, err
+		}
+		Say(ctx, "no capacity")
+		return tState{}, workflow.Sleep(ctx, time.Hour)
+	}))
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	if err := def.Register(env); err != nil {
+		t.Fatal(err)
+	}
+	for at, want := range map[time.Duration]string{30 * time.Minute: "waiting for the cloud", 90 * time.Minute: "no capacity", 3 * time.Hour: ""} {
+		env.RegisterDelayedCallback(func() {
+			val, err := env.QueryWorkflow(wire.DescribeQueryName)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			var out entity.DescribeOut[tSpec, tState]
+			if err := val.Get(&out); err != nil || out.Note != want {
+				t.Errorf("after %s: note %q (%v), want %q", at, out.Note, err, want)
+			}
+		}, at)
+	}
+	env.RegisterDelayedCallback(env.CancelWorkflow, 4*time.Hour)
+	env.ExecuteWorkflow("talker", map[string]any{"spec": tSpec{}})
+}
